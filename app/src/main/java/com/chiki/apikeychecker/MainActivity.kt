@@ -157,6 +157,16 @@ private fun EnterScreen(provider:Provider,onProvider:(Provider)->Unit,key:String
         item {
             OutlinedTextField(value=key,onValueChange=onKey,label={Text("Your API Key")},placeholder={Text("Paste key here")},modifier=Modifier.fillMaxWidth(),singleLine=true,visualTransformation=if(show) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password),trailingIcon={IconButton(onClick={onShow(!show)}){Icon(if(show) Icons.Default.VisibilityOff else Icons.Default.Visibility,null)}})
         }
+        item {
+            OutlinedButton(
+                onClick = { detectProviderFromPrefix(key)?.let(onProvider) },
+                enabled = key.isNotBlank() && detectProviderFromPrefix(key) != null,
+                modifier = Modifier.fillMaxWidth()
+            ) { Icon(Icons.Default.AutoAwesome, null); Spacer(Modifier.width(8.dp)); Text("Auto-detect provider") }
+            if (key.isNotBlank() && detectProviderFromPrefix(key) == null) {
+                Text("Provider prefix is ambiguous or unknown. Select the provider manually; Chiki will not test other providers.", color = Color.Gray, fontSize = 12.sp)
+            }
+        }
         item { Button(onClick=onCheck,enabled=key.isNotBlank()&&!busy,modifier=Modifier.fillMaxWidth().height(56.dp),colors=ButtonDefaults.buttonColors(containerColor=Blue)) { if(busy) CircularProgressIndicator(color=Color.White,modifier=Modifier.size(20.dp)) else Text("Scan API Key  →",fontSize=17.sp) } }
         item { Text("Safety: one selected provider • HTTPS • GET only • no chat/image/audio/POST calls.",color=Mint,fontSize=13.sp) }
     }
@@ -223,3 +233,23 @@ private fun KeysScreen(vault:SecureKeyStore,refresh:Int,onRefresh:()->Unit,onChe
     }
 }
 private fun mask(key:String):String = if(key.length<9) "••••••••" else key.take(4)+"••••••••"+key.takeLast(4)
+
+
+/**
+ * Detect only prefixes that are distinctive enough to identify one provider.
+ * Generic "sk-" prefixes are deliberately excluded because multiple providers use them.
+ */
+private fun detectProviderFromPrefix(raw: String): Provider? {
+    val key = raw.trim()
+    val id = when {
+        key.startsWith("sk-ant-") -> "anthropic"
+        key.startsWith("sk-or-") -> "openrouter"
+        key.startsWith("gsk_") -> "groq"
+        key.startsWith("AIza") -> "gemini"
+        key.startsWith("xai-") -> "xai"
+        key.startsWith("hf_") -> "huggingface"
+        key.startsWith("sk-proj-") -> "openai"
+        else -> return null
+    }
+    return Providers.all.firstOrNull { it.id == id }
+}
