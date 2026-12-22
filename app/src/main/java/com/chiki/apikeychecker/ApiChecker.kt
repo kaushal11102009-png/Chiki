@@ -17,6 +17,7 @@ object ApiChecker {
             setRequestProperty("Accept", "application/json")
             when (provider.auth) {
                 "google" -> setRequestProperty("x-goog-api-key", apiKey)
+                "anthropic" -> setRequestProperty("x-api-key", apiKey)
                 else -> setRequestProperty("Authorization", "Bearer $apiKey")
             }
             provider.extraHeader?.let { setRequestProperty(it.first, it.second) }
@@ -40,7 +41,14 @@ object ApiChecker {
                     emptyList(), "HTTP $code • GET only")
             }
             val root = JSONObject(body)
-            val array = root.optJSONArray("data") ?: root.optJSONArray("models")
+            // OpenRouter's GET /key is the credential-specific check. Fetch its public model catalog
+            // only after that succeeds; this second request still goes to OpenRouter and remains GET-only.
+            val catalogBody = if (provider.id == "openrouter") {
+                val (catalogCode, catalog) = get(provider, "https://openrouter.ai/api/v1/models", apiKey)
+                if (catalogCode in 200..299) catalog else ""
+            } else body
+            val catalogRoot = if (catalogBody.isNotBlank()) JSONObject(catalogBody) else root
+            val array = catalogRoot.optJSONArray("data") ?: catalogRoot.optJSONArray("models")
             val models = (0 until (array?.length() ?: 0)).mapNotNull { i ->
                 val item = array?.optJSONObject(i) ?: return@mapNotNull null
                 item.optString("id").takeIf { it.isNotBlank() && it != "null" }
