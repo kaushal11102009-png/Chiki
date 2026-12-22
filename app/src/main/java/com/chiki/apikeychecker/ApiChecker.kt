@@ -4,7 +4,13 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-data class CheckResult(val valid: Boolean, val status: String, val models: List<String>, val detail: String)
+data class CheckResult(
+    val valid: Boolean,
+    val status: String,
+    val models: List<String>,
+    val detail: String,
+    val metadata: Map<String, String> = emptyMap()
+)
 
 object ApiChecker {
     private fun get(provider: Provider, endpoint: String, apiKey: String): Pair<Int,String> {
@@ -56,9 +62,27 @@ object ApiChecker {
             }
             val status = if (provider.id == "openrouter") {
                 val data = root.optJSONObject("data")
-                if (data == null) "Response received" else "Key recognized"
+                if (data == null) "Response received" else if (data.optBoolean("disabled", false)) "Key disabled" else "Key recognized"
             } else "Valid"
-            CheckResult(true, status, models, "HTTP $code • GET only")
+            val metadata = linkedMapOf<String, String>()
+            if (provider.id == "openrouter") {
+                val data = root.optJSONObject("data")
+                if (data != null) {
+                    val fields = listOf(
+                        "label" to "Key label", "name" to "Key name",
+                        "limit" to "Total limit", "usage" to "Used",
+                        "limit_remaining" to "Remaining",
+                        "usage_daily" to "Daily usage", "usage_weekly" to "Weekly usage",
+                        "usage_monthly" to "Monthly usage", "limit_reset" to "Limit reset",
+                        "created_at" to "Created date", "expires_at" to "Expiry date",
+                        "disabled" to "Disabled", "include_byok_in_limit" to "BYOK included"
+                    )
+                    fields.forEach { (field, label) ->
+                        if (!data.isNull(field)) metadata[label] = data.opt(field).toString()
+                    }
+                }
+            }
+            CheckResult(true, status, models, "HTTP $code • GET only", metadata)
         } catch (e: Exception) {
             CheckResult(false, "Could not verify", emptyList(), e.javaClass.simpleName)
         }
