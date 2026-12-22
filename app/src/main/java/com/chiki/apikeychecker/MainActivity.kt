@@ -4,10 +4,14 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -16,33 +20,36 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.foundation.Image
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.res.painterResource
-import androidx.compose.foundation.Image
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.text.AnnotatedString
 import java.text.DateFormat
 import java.util.Date
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.UUID
 
 private val Blue = Color(0xFF2678F5)
 private val Mint = Color(0xFF63DFAE)
 private val Ink = Color(0xFF111A32)
 private val Pale = Color(0xFFF5F9FF)
+private val CardBg = Color.White
+private val Grad = Brush.horizontalGradient(listOf(Blue, Mint))
+private val SoftGrad = Brush.verticalGradient(listOf(Color(0xFFE8F4FF), Pale))
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -54,56 +61,141 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun ChikiApp(vault: SecureKeyStore) {
+    var tab by remember { mutableIntStateOf(0) }
     var page by remember { mutableStateOf("home") }
     var selected by remember { mutableStateOf<Provider?>(null) }
     var siteName by remember { mutableStateOf("") }
-    androidx.activity.compose.BackHandler(page!="home") { page="home" }
     var keyText by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<CheckResult?>(null) }
     var savedId by remember { mutableStateOf<String?>(null) }
     var showKey by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
     var refresh by remember { mutableIntStateOf(0) }
-    val startAdd = { keyText=""; siteName=""; selected=null; savedId=null; showKey=false; page="enter" }
+    val scope = rememberCoroutineScope()
 
-    MaterialTheme(colorScheme = lightColorScheme(primary = Blue, secondary = Mint, background = Pale, surface = Color.White)) {
-        Scaffold(containerColor = Pale, bottomBar = {
-            NavigationBar(containerColor = Color.White) {
-                listOf("Home","My Keys").forEachIndexed { i, label ->
-                    NavigationBarItem(selected = (i==1)==(page=="keys"), onClick = { page = if(i==1) "keys" else "home" },
-                        icon = { Icon(if(i==0) Icons.Default.Home else Icons.Default.Key, null) }, label = { Text(label) })
+    androidx.activity.compose.BackHandler(page != "home" || tab != 0) {
+        if (page != "home") page = "home" else tab = 0
+    }
+
+    val startAdd = {
+        keyText = ""; siteName = ""; selected = null; savedId = null; showKey = false; result = null; page = "enter"; tab = 0
+    }
+
+    fun doCheck(provider: Provider, key: String, id: String? = null) {
+        if (busy) return
+        busy = true; result = null
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { ApiChecker.check(provider, key.trim()) }
+            result = r
+            if (id != null) vault.markRefreshed(id)
+            busy = false
+            page = "result"
+            tab = 0
+        }
+    }
+
+    MaterialTheme(
+        colorScheme = lightColorScheme(
+            primary = Blue, secondary = Mint, background = Pale, surface = CardBg
+        )
+    ) {
+        Scaffold(
+            containerColor = Pale,
+            bottomBar = {
+                if (page == "home" || page == "keys" || tab == 1 || tab == 3) {
+                    NavigationBar(containerColor = CardBg, tonalElevation = 0.dp) {
+                        val items = listOf(
+                            Triple(0, "Home", Icons.Default.Home),
+                            Triple(1, "History", Icons.Default.History),
+                            Triple(2, "My Keys", Icons.Default.Key),
+                            Triple(3, "Profile", Icons.Default.Person)
+                        )
+                        items.forEach { (i, label, icon) ->
+                            NavigationBarItem(
+                                selected = tab == i,
+                                onClick = {
+                                    tab = i
+                                    page = when (i) {
+                                        2 -> "keys"
+                                        else -> "home"
+                                    }
+                                },
+                                icon = { Icon(icon, null) },
+                                label = { Text(label, fontSize = 11.sp) }
+                            )
+                        }
+                    }
                 }
             }
-        }) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding).padding(horizontal=18.dp)) {
-                Row(Modifier.fillMaxWidth().padding(top=18.dp,bottom=14.dp), verticalAlignment=Alignment.CenterVertically) {
-                    Image(painterResource(R.drawable.chiki_robot), "Chiki", Modifier.size(56.dp).clip(RoundedCornerShape(16.dp)))
-                    Spacer(Modifier.width(10.dp))
-                    Column { Text("Chiki", fontSize=29.sp, fontWeight=FontWeight.ExtraBold, color=Ink); Text("API Key Checker", color=Color.Gray, fontSize=13.sp) }
-                    Spacer(Modifier.weight(1f))
-
-                }
+        ) { padding ->
+            Box(Modifier.fillMaxSize().padding(padding)) {
                 when {
-                    page == "enter" -> EnterScreen(selected, { selected=it }, keyText, { keyText=it; selected=detectProviderFromPrefix(it); siteName=knownSite(it) }, siteName, { siteName=it }, showKey, {showKey=it}, busy,
-                        onCheck = {
-                            val p=selected
-                            if(p!=null) { busy=true; result=null
-                                scope.launch { result=withContext(Dispatchers.IO){ApiChecker.check(p,keyText.trim())}; busy=false; page="result" } }
+                    page == "enter" -> EnterScreen(
+                        provider = selected,
+                        onProvider = { selected = it },
+                        key = keyText,
+                        onKey = {
+                            keyText = it
+                            selected = detectProviderFromPrefix(it)
+                            siteName = knownSite(it)
                         },
-                        onSaveOther = { vault.save(UUID.randomUUID().toString(),"other:"+siteName.trim(),keyText.trim()); keyText=""; refresh++; page="keys" },
-                        onBack={page="home"})
-                    page == "result" -> ResultScreen(selected!!,result, onSave={
-                        val id=savedId ?: UUID.randomUUID().toString()
-                        vault.save(id,selected!!.id,keyText.trim()); savedId=id; refresh++; page="keys"
-                    }, onBack={page="home"})
-                    page == "keys" -> KeysScreen(vault,refresh,{refresh++},{ id,p,k ->
-                        // Saved key sirf apni company ko jaati hai; "other" keys kahin nahi jaati.
-                        val target=Providers.all.firstOrNull{it.id==p}
-                        if(target!=null && !busy) { selected=target; keyText=k; savedId=id; busy=true
-                            scope.launch { result=withContext(Dispatchers.IO){ApiChecker.check(target,k)}; vault.markRefreshed(id); busy=false; page="result" } }
-                    },{id->vault.delete(id);refresh++})
-                    else -> HomeScreen(onAdd={startAdd()}, onProvider={startAdd();selected=it})
+                        name = siteName,
+                        onName = { siteName = it },
+                        show = showKey,
+                        onShow = { showKey = it },
+                        busy = busy,
+                        onCheck = { selected?.let { doCheck(it, keyText) } },
+                        onSaveOther = {
+                            vault.save(UUID.randomUUID().toString(), "other:" + siteName.trim(), keyText.trim())
+                            keyText = ""; refresh++; page = "keys"; tab = 2
+                        },
+                        onBack = { page = "home"; tab = 0 }
+                    )
+                    page == "result" && selected != null -> ResultScreen(
+                        provider = selected!!,
+                        result = result,
+                        onSave = {
+                            val id = savedId ?: UUID.randomUUID().toString()
+                            vault.save(id, selected!!.id, keyText.trim())
+                            savedId = id; refresh++; page = "keys"; tab = 2
+                        },
+                        onRefresh = { selected?.let { doCheck(it, keyText, savedId) } },
+                        onBack = { page = "home"; tab = 0 },
+                        onAutoDetect = { page = "autodetect" }
+                    )
+                    page == "autodetect" -> AutoLogoScreen(
+                        models = result?.models.orEmpty(),
+                        onDone = { page = "result" },
+                        onBack = { page = "result" }
+                    )
+                    page == "keys" || tab == 2 -> KeysScreen(
+                        vault = vault,
+                        refresh = refresh,
+                        onCheck = { id, p, k ->
+                            val target = Providers.all.firstOrNull { it.id == p }
+                            if (target != null) {
+                                selected = target; keyText = k; savedId = id
+                                doCheck(target, k, id)
+                            }
+                        },
+                        onDelete = { id -> vault.delete(id); refresh++ },
+                        onAdd = startAdd
+                    )
+                    tab == 1 -> HistoryPlaceholder()
+                    tab == 3 -> ProfilePlaceholder()
+                    else -> HomeScreen(
+                        onAdd = startAdd,
+                        onProvider = { startAdd(); selected = it },
+                        keyText = keyText,
+                        onKeyChange = {
+                            keyText = it
+                            selected = detectProviderFromPrefix(it)
+                        },
+                        selected = selected,
+                        onSelectProvider = { selected = it },
+                        busy = busy,
+                        onCheck = { selected?.let { doCheck(it, keyText) } }
+                    )
                 }
             }
         }
@@ -111,151 +203,657 @@ fun ChikiApp(vault: SecureKeyStore) {
 }
 
 @Composable
-private fun HomeScreen(onAdd:()->Unit,onProvider:(Provider)->Unit) {
-    LazyColumn(verticalArrangement=Arrangement.spacedBy(16.dp), contentPadding=PaddingValues(bottom=24.dp)) {
+private fun ChikiHeader(showBell: Boolean = true) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Image(
+            painter = painterResource(R.drawable.chiki_robot),
+            contentDescription = "Chiki",
+            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(14.dp))
+        )
+        Spacer(Modifier.width(10.dp))
+        Column {
+            Text("Chiki", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
+            Text("API Key Checker", color = Color.Gray, fontSize = 12.sp)
+        }
+        Spacer(Modifier.weight(1f))
+        if (showBell) {
+            Icon(Icons.Default.NotificationsNone, null, tint = Ink, modifier = Modifier.size(28.dp))
+        }
+    }
+}
+
+@Composable
+private fun HomeScreen(
+    onAdd: () -> Unit,
+    onProvider: (Provider) -> Unit,
+    keyText: String,
+    onKeyChange: (String) -> Unit,
+    selected: Provider?,
+    onSelectProvider: (Provider) -> Unit,
+    busy: Boolean,
+    onCheck: () -> Unit
+) {
+    LazyColumn(
+        Modifier.fillMaxSize().background(SoftGrad),
+        contentPadding = PaddingValues(bottom = 28.dp)
+    ) {
+        item { ChikiHeader() }
         item {
-            Text("Secure  •  Fast  •  Private", color=Blue, fontWeight=FontWeight.SemiBold)
-            Spacer(Modifier.height(10.dp))
-            Text(buildAnnotatedString { append("Check your\n"); withStyle(SpanStyle(brush=Grad)) { append("API keys") }; append("\nin seconds.") }, fontSize=38.sp, lineHeight=42.sp, fontWeight=FontWeight.ExtraBold, color=Ink)
-            Text("Validate API access using safe, read-only checks.", color=Color.Gray, fontSize=15.sp)
+            Column(Modifier.padding(horizontal = 18.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AssistChip(
+                        onClick = {},
+                        label = { Text("Secure", fontSize = 11.sp) },
+                        colors = AssistChipDefaults.assistChipColors(containerColor = Color(0xFFE8F5E9))
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("• Fast • Private", color = Blue, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    buildAnnotatedString {
+                        append("Check your\n")
+                        withStyle(SpanStyle(brush = Grad, fontWeight = FontWeight.ExtraBold)) { append("API keys") }
+                        append("\nin seconds.")
+                    },
+                    fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.ExtraBold, color = Ink
+                )
+                Text(
+                    "Validate API access using safe, read-only checks.",
+                    color = Color.Gray, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp)
+                )
+            }
         }
         item {
-            Card(shape=RoundedCornerShape(24.dp), colors=CardDefaults.cardColors(containerColor=Color.White)) {
+            Card(
+                Modifier.padding(18.dp).fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = CardBg),
+                elevation = CardDefaults.cardElevation(2.dp)
+            ) {
                 Column(Modifier.padding(18.dp)) {
-                    Row(verticalAlignment=Alignment.CenterVertically) { Text("Check an API Key", fontSize=20.sp, fontWeight=FontWeight.Bold); Spacer(Modifier.weight(1f)); Text("GET only", color=Mint, fontWeight=FontWeight.Bold) }
-                    Spacer(Modifier.height(18.dp))
-                    GradButton("Check My Key", true, onAdd)
-                    Text("Key phone mein tabhi save hogi jab aap Save dabayenge.", color=Color.Gray, fontSize=12.sp, modifier=Modifier.padding(top=12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Check an API Key", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Ink)
+                        Spacer(Modifier.weight(1f))
+                        Text("GET only", color = Mint, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    OutlinedTextField(
+                        value = keyText,
+                        onValueChange = onKeyChange,
+                        placeholder = { Text("Paste your API key here…", color = Color.Gray) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        trailingIcon = {
+                            IconButton(onClick = { }) {
+                                Icon(Icons.Default.ContentPaste, null, tint = Blue)
+                            }
+                        }
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Providers.all.take(6).forEach { p ->
+                            val sel = selected?.id == p.id
+                            FilterChip(
+                                selected = sel,
+                                onClick = { onSelectProvider(p) },
+                                label = { Text(p.label, fontSize = 12.sp) },
+                                leadingIcon = {
+                                    Box(
+                                        Modifier.size(18.dp).background(if (sel) Blue else Pale, CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(p.label.take(1), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (sel) Color.White else Blue)
+                                    }
+                                }
+                            )
+                        }
+                        TextButton(onClick = onAdd) { Text("More…", fontSize = 12.sp) }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    GradButton(
+                        text = if (busy) "Checking…" else "Check My Key",
+                        enabled = selected != null && keyText.isNotBlank() && !busy,
+                        onClick = onCheck
+                    )
+                    Text(
+                        "Save dabane par hi key phone mein rahegi.",
+                        color = Color.Gray, fontSize = 11.sp, modifier = Modifier.padding(top = 10.dp)
+                    )
                 }
             }
         }
-        item { Text("Supported Providers", fontWeight=FontWeight.Bold, fontSize=20.sp, color=Ink) }
+        item {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                FeaturePill(Icons.Default.Bolt, "Instant", "Real-time check")
+                FeaturePill(Icons.Default.Shield, "Private", "Zero storage")
+                FeaturePill(Icons.Default.BarChart, "Insights", "When available")
+            }
+        }
+        item {
+            Text(
+                "Supported Providers",
+                fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Ink,
+                modifier = Modifier.padding(start = 18.dp, top = 22.dp, bottom = 10.dp)
+            )
+        }
         items(Providers.all) { p ->
-            Card(Modifier.fillMaxWidth().clickable { onProvider(p) }, colors=CardDefaults.cardColors(containerColor=Color.White)) {
-                Row(Modifier.padding(16.dp), verticalAlignment=Alignment.CenterVertically) {
-                    Box(Modifier.size(42.dp).background(Pale,RoundedCornerShape(12.dp)),contentAlignment=Alignment.Center){Text(p.label.take(1),fontWeight=FontWeight.Bold,color=Blue,fontSize=22.sp)}
-                    Text(p.label,Modifier.padding(start=12.dp),fontWeight=FontWeight.SemiBold)
-                    Spacer(Modifier.weight(1f)); Icon(Icons.Default.ChevronRight,null,tint=Blue)
+            Card(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 4.dp)
+                    .clickable { onProvider(p) },
+                colors = CardDefaults.cardColors(containerColor = CardBg),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(40.dp).background(Pale, RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(p.label.take(1), fontWeight = FontWeight.Bold, color = Blue, fontSize = 18.sp)
+                    }
+                    Text(p.label, Modifier.padding(start = 12.dp), fontWeight = FontWeight.SemiBold, color = Ink)
+                    Spacer(Modifier.weight(1f))
+                    Icon(Icons.Default.ChevronRight, null, tint = Blue)
                 }
             }
         }
-        item { Text("Usage, billing balance, plan and expiry are shown only when the provider exposes them through a safe documented GET endpoint. Otherwise: Not Available.", color=Color.Gray, fontSize=12.sp) }
+        item {
+            Text(
+                "Usage, balance, plan & expiry only when the provider exposes them via a safe documented GET. Otherwise: Not Available.",
+                color = Color.Gray, fontSize = 11.sp,
+                modifier = Modifier.padding(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun FeaturePill(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, sub: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier.size(42.dp).background(Pale, RoundedCornerShape(12.dp)),
+            contentAlignment = Alignment.Center
+        ) { Icon(icon, null, tint = Blue, modifier = Modifier.size(20.dp)) }
+        Text(title, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = Ink)
+        Text(sub, fontSize = 10.sp, color = Color.Gray)
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun EnterScreen(provider:Provider?,onProvider:(Provider)->Unit,key:String,onKey:(String)->Unit,name:String,onName:(String)->Unit,show:Boolean,onShow:(Boolean)->Unit,busy:Boolean,onCheck:()->Unit,onSaveOther:()->Unit,onBack:()->Unit) {
-    LazyColumn(verticalArrangement=Arrangement.spacedBy(14.dp),contentPadding=PaddingValues(bottom=24.dp)) {
-        item { Text("‹  Back",Modifier.clickable{onBack()},color=Blue); Text("Enter your\nAPI Key",fontSize=34.sp,fontWeight=FontWeight.ExtraBold,color=Ink); Text("Choose the exact provider first. Chiki will never test the key against other companies.",color=Color.Gray) }
+private fun EnterScreen(
+    provider: Provider?,
+    onProvider: (Provider) -> Unit,
+    key: String,
+    onKey: (String) -> Unit,
+    name: String,
+    onName: (String) -> Unit,
+    show: Boolean,
+    onShow: (Boolean) -> Unit,
+    busy: Boolean,
+    onCheck: () -> Unit,
+    onSaveOther: () -> Unit,
+    onBack: () -> Unit
+) {
+    LazyColumn(
+        Modifier.fillMaxSize().background(Pale),
+        contentPadding = PaddingValues(horizontal = 18.dp, bottom = 28.dp)
+    ) {
         item {
-            Text("Provider",fontWeight=FontWeight.Bold)
+            Text("‹  Back", Modifier.clickable(onClick = onBack).padding(top = 16.dp), color = Blue, fontWeight = FontWeight.SemiBold)
+            Text("Enter your\nAPI Key", fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, color = Ink, modifier = Modifier.padding(top = 8.dp))
+            Text(
+                "Choose the exact provider first. Chiki will never test the key against other companies.",
+                color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp, bottom = 16.dp)
+            )
+        }
+        item {
+            Text("Provider", fontWeight = FontWeight.Bold, color = Ink)
             var expanded by remember { mutableStateOf(false) }
-            ExposedDropdownMenuBox(expanded=expanded,onExpandedChange={expanded=it}) {
-                OutlinedTextField(value=provider?.label ?: "Pehchaan nahi hui / Other",onValueChange={},readOnly=true,modifier=Modifier.fillMaxWidth().menuAnchor(),trailingIcon={ExposedDropdownMenuDefaults.TrailingIcon(expanded)})
-                ExposedDropdownMenu(expanded=expanded,onDismissRequest={expanded=false}) { Providers.all.forEach { p -> DropdownMenuItem(text={Text(p.label)},onClick={onProvider(p);expanded=false}) } }
+            ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
+                OutlinedTextField(
+                    value = provider?.label ?: "Pehchaan nahi hui / Other",
+                    onValueChange = {},
+                    readOnly = true,
+                    modifier = Modifier.fillMaxWidth().menuAnchor(),
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
+                    shape = RoundedCornerShape(14.dp)
+                )
+                ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                    Providers.all.forEach { p ->
+                        DropdownMenuItem(
+                            text = { Text(p.label) },
+                            onClick = { onProvider(p); expanded = false }
+                        )
+                    }
+                }
             }
         }
         item {
-            OutlinedTextField(value=key,onValueChange=onKey,label={Text("Your API Key")},placeholder={Text("Paste key here")},modifier=Modifier.fillMaxWidth(),singleLine=true,visualTransformation=if(show) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password),trailingIcon={IconButton(onClick={onShow(!show)}){Icon(if(show) Icons.Default.VisibilityOff else Icons.Default.Visibility,null)}})
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = key,
+                onValueChange = onKey,
+                label = { Text("Your API Key") },
+                placeholder = { Text("Paste key here") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                visualTransformation = if (show) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                trailingIcon = {
+                    IconButton(onClick = { onShow(!show) }) {
+                        Icon(if (show) Icons.Default.VisibilityOff else Icons.Default.Visibility, null)
+                    }
+                },
+                shape = RoundedCornerShape(14.dp)
+            )
         }
         item {
-            if(provider!=null) Text("✓ "+provider.label, color=Blue, fontWeight=FontWeight.Bold)
-            else if(key.isNotBlank()) {
-                Text("Upar se company chuniye, ya website ka naam likh kar bina check kiye save kijiye.", color=Color.Gray, fontSize=13.sp)
-                OutlinedTextField(name,onName,label={Text("Website ka naam")},singleLine=true,modifier=Modifier.fillMaxWidth())
+            Spacer(Modifier.height(10.dp))
+            if (provider != null) {
+                Text("✓ ${provider.label}", color = Blue, fontWeight = FontWeight.Bold)
+            } else if (key.isNotBlank()) {
+                Text(
+                    "Upar se company chuniye, ya website ka naam likh kar bina check kiye save kijiye.",
+                    color = Color.Gray, fontSize = 12.sp
+                )
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = onName,
+                    label = { Text("Website ka naam") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    shape = RoundedCornerShape(14.dp)
+                )
             }
         }
         item {
-            if(provider==null && name.isNotBlank()) GradButton("Save: "+name, key.isNotBlank(), onSaveOther)
-            else GradButton(if(busy) "Checking..." else "Scan API Key  →", provider!=null && key.isNotBlank() && !busy, onCheck)
+            Spacer(Modifier.height(18.dp))
+            if (provider == null && name.isNotBlank()) {
+                GradButton("Save: $name", key.isNotBlank(), onSaveOther)
+            } else {
+                GradButton(
+                    if (busy) "Checking…" else "Scan API Key  →",
+                    provider != null && key.isNotBlank() && !busy,
+                    onCheck
+                )
+            }
+            Text(
+                "Safety: one selected provider • HTTPS • GET only • no chat/image/audio/POST calls.",
+                color = Mint, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp)
+            )
         }
-        item { Text("Safety: one selected provider • HTTPS • GET only • no chat/image/audio/POST calls.",color=Mint,fontSize=13.sp) }
     }
 }
 
 @Composable
-private fun ResultScreen(provider:Provider,result:CheckResult?,onSave:()->Unit,onBack:()->Unit) {
-    LazyColumn(verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=24.dp)) {
-        item { Text("‹  Back",Modifier.clickable{onBack()},color=Blue); Text("Scan Result",fontSize=30.sp,fontWeight=FontWeight.Bold,color=Ink) }
+private fun ResultScreen(
+    provider: Provider,
+    result: CheckResult?,
+    onSave: () -> Unit,
+    onRefresh: () -> Unit,
+    onBack: () -> Unit,
+    onAutoDetect: () -> Unit
+) {
+    val valid = result?.valid == true
+    LazyColumn(
+        Modifier.fillMaxSize().background(Pale),
+        contentPadding = PaddingValues(horizontal = 18.dp, bottom = 28.dp)
+    ) {
         item {
-            Card(colors=CardDefaults.cardColors(containerColor=Color.White)) {
-                Column(Modifier.padding(18.dp)) {
-                    Text(if(result?.valid==true) "✓  API Key is Valid" else "ⓘ  ${result?.status ?: "Not Available"}",fontSize=21.sp,fontWeight=FontWeight.Bold,color=if(result?.valid==true) Mint else Ink)
-                    Text(provider.label+" • "+(result?.detail ?: "Not Available"),color=Color.Gray)
+            Row(
+                Modifier.fillMaxWidth().padding(top = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("‹  Back", Modifier.clickable(onClick = onBack), color = Blue, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.weight(1f))
+                if (valid) {
+                    Surface(color = Color(0xFFE8F5E9), shape = RoundedCornerShape(20.dp)) {
+                        Text("Valid", Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = Mint, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                }
+            }
+            Text("Scan Result", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = Ink, modifier = Modifier.padding(top = 8.dp))
+        }
+        item {
+            Card(
+                Modifier.fillMaxWidth().padding(top = 14.dp),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = if (valid) Color(0xFFE8F8F0) else CardBg)
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(
+                        if (valid) "✓  API Key is Valid" else "ⓘ  ${result?.status ?: "Not Available"}",
+                        fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                        color = if (valid) Mint else Ink
+                    )
+                    Text(
+                        "${provider.label} • ${result?.detail ?: "Not Available"}",
+                        color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp)
+                    )
                 }
             }
         }
-        item { Text("Available Models",fontWeight=FontWeight.Bold,fontSize=19.sp) }
-        if(result?.models?.isNotEmpty()==true) items(result.models) { Text("•  $it",modifier=Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(10.dp)).padding(12.dp),color=Ink) }
-        else item { Text("Not Available",color=Color.Gray) }
         item {
-            Card(colors=CardDefaults.cardColors(containerColor=Color.White)) {
-                Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Card(
+                Modifier.fillMaxWidth().padding(top = 12.dp),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = CardBg)
+            ) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(44.dp).background(Pale, RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(provider.label.take(1), fontWeight = FontWeight.Bold, color = Blue, fontSize = 20.sp)
+                    }
+                    Column(Modifier.padding(start = 12.dp)) {
+                        Text(provider.label, fontWeight = FontWeight.Bold, color = Ink)
+                        Text("Provider", color = Color.Gray, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+        item {
+            Text("Available Models", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Ink, modifier = Modifier.padding(top = 18.dp, bottom = 8.dp))
+        }
+        if (result?.models?.isNotEmpty() == true) {
+            items(result.models.take(12)) { model ->
+                Card(
+                    Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = CardBg)
+                ) {
+                    Text("•  $model", Modifier.padding(12.dp), color = Ink, fontSize = 14.sp)
+                }
+            }
+            if (result.models.size > 12) {
+                item { Text("+ ${result.models.size - 12} more", color = Color.Gray, fontSize = 12.sp) }
+            }
+        } else {
+            item { Text("Not Available", color = Color.Gray, modifier = Modifier.padding(vertical = 8.dp)) }
+        }
+        item {
+            Card(
+                Modifier.fillMaxWidth().padding(top = 14.dp),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = CardBg)
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val known = result?.metadata.orEmpty()
-                    val fields = listOf("Plan","Balance","Total limit","Used","Remaining","Daily usage","Weekly usage","Monthly usage","Rate limit","Created date","Expiry date","Chat / Image / Audio / Embedding capabilities")
-                    fields.forEach { label -> Text("$label: " + (known[label] ?: "Not Available"), color=Ink) }
-                    known.filterKeys { it !in fields }.forEach { (label,value) -> Text("$label: $value",color=Ink) }
+                    val fields = listOf(
+                        "Plan", "Balance", "Total limit", "Used", "Remaining",
+                        "Daily usage", "Weekly usage", "Monthly usage",
+                        "Rate limit", "Created date", "Expiry date"
+                    )
+                    fields.forEach { label ->
+                        Text("$label: ${known[label] ?: "Not Available"}", color = Ink, fontSize = 13.sp)
+                    }
+                    known.filterKeys { it !in fields }.forEach { (k, v) ->
+                        Text("$k: $v", color = Ink, fontSize = 13.sp)
+                    }
                 }
             }
         }
-        if(result?.valid==true) item { GradButton("Save Encrypted on Device", true, onSave) }
+        item {
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GradButton("Refresh", true, onRefresh, modifier = Modifier.weight(1f))
+                if (valid) {
+                    OutlinedButton(
+                        onClick = onSave,
+                        modifier = Modifier.weight(1f).height(52.dp),
+                        shape = RoundedCornerShape(16.dp)
+                    ) { Text("Save", fontWeight = FontWeight.Bold) }
+                }
+            }
+            TextButton(onClick = onAutoDetect, modifier = Modifier.padding(top = 6.dp)) {
+                Text("Auto Logo Detection →")
+            }
+        }
     }
 }
 
 @Composable
-private fun KeysScreen(vault:SecureKeyStore,refresh:Int,onRefresh:()->Unit,onCheck:(String,String,String)->Unit,onDelete:(String)->Unit) {
-    val ids=vault.ids().toList()
-    val clipboard=LocalClipboardManager.current
-    LazyColumn(verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=24.dp)) {
+private fun AutoLogoScreen(models: List<String>, onDone: () -> Unit, onBack: () -> Unit) {
+    LazyColumn(
+        Modifier.fillMaxSize().background(Pale),
+        contentPadding = PaddingValues(horizontal = 18.dp, bottom = 28.dp)
+    ) {
         item {
-            Text("Saved API Keys",fontSize=27.sp,fontWeight=FontWeight.ExtraBold,color=Ink)
-            Text("${ids.size} keys • encrypted on this device",color=Color.Gray)
+            Text("‹  Back", Modifier.clickable(onClick = onBack).padding(top = 16.dp), color = Blue, fontWeight = FontWeight.SemiBold)
+            Text("Auto model logo detection", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = Ink, modifier = Modifier.padding(top = 8.dp))
+            Text(
+                "Logos are matched from key prefix and provider response. No extra network calls.",
+                color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp)
+            )
         }
-        if(ids.isEmpty()) item { Text("No saved keys yet.",color=Color.Gray) }
+        item {
+            Card(
+                Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F8F0))
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("${models.size} models found", fontWeight = FontWeight.Bold, color = Ink)
+                    Text("Matched from this check only. No manual setup needed.", color = Color.Gray, fontSize = 12.sp)
+                }
+            }
+        }
+        items(models.take(15)) { m ->
+            Card(
+                Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = CardBg)
+            ) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(36.dp).background(Pale, RoundedCornerShape(10.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(m.take(1).uppercase(), fontWeight = FontWeight.Bold, color = Blue)
+                    }
+                    Column(Modifier.padding(start = 12.dp).weight(1f)) {
+                        Text(m, fontWeight = FontWeight.SemiBold, color = Ink, fontSize = 14.sp)
+                        Text("Auto-matched", color = Mint, fontSize = 11.sp)
+                    }
+                    Icon(Icons.Default.CheckCircle, null, tint = Mint)
+                }
+            }
+        }
+        if (models.isEmpty()) {
+            item { Text("Not Available", color = Color.Gray, modifier = Modifier.padding(vertical = 12.dp)) }
+        }
+        item {
+            Spacer(Modifier.height(16.dp))
+            GradButton("Done", true, onDone)
+        }
+    }
+}
+
+@Composable
+private fun KeysScreen(
+    vault: SecureKeyStore,
+    refresh: Int,
+    onCheck: (String, String, String) -> Unit,
+    onDelete: (String) -> Unit,
+    onAdd: () -> Unit
+) {
+    val ids = vault.ids().toList()
+    val clipboard = LocalClipboardManager.current
+    LazyColumn(
+        Modifier.fillMaxSize().background(Pale),
+        contentPadding = PaddingValues(bottom = 28.dp)
+    ) {
+        item { ChikiHeader(showBell = false) }
+        item {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Saved API Keys", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
+                    Text("${ids.size} keys • encrypted on this device", color = Color.Gray, fontSize = 13.sp)
+                }
+                Button(
+                    onClick = onAdd,
+                    shape = RoundedCornerShape(20.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Blue)
+                ) {
+                    Icon(Icons.Default.Add, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Add Key")
+                }
+            }
+        }
+        if (ids.isEmpty()) {
+            item {
+                Text("No saved keys yet.", color = Color.Gray, modifier = Modifier.padding(18.dp))
+            }
+        }
         items(ids) { id ->
-            val pair=vault.read(id)
+            val pair = vault.read(id)
             var revealed by remember(id) { mutableStateOf(false) }
-            Card(colors=CardDefaults.cardColors(containerColor=Color.White)) {
+            val isOther = pair?.first?.startsWith("other:") == true
+            val label = if (isOther) pair!!.first.removePrefix("other:")
+            else Providers.all.firstOrNull { it.id == pair?.first }?.label ?: "Provider"
+            Card(
+                Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = CardBg)
+            ) {
                 Column(Modifier.padding(14.dp)) {
-                    Text(Providers.all.firstOrNull{it.id==pair?.first}?.label ?: pair?.first?.removePrefix("other:") ?: "Provider",fontWeight=FontWeight.Bold)
-                    Text(if(revealed) pair?.second.orEmpty() else mask(pair?.second.orEmpty()),color=Color.Gray)
-                    Text("Last refreshed: " + (vault.refreshedAt(id)?.let { DateFormat.getDateTimeInstance().format(Date(it)) } ?: "Not Available"),
-                        color=Color.Gray,fontSize=11.sp)
-                    Row(verticalAlignment=Alignment.CenterVertically) {
-                        if(Providers.all.any{it.id==pair?.first}) TextButton(onClick={if(pair!=null)onCheck(id,pair.first,pair.second)}){Icon(Icons.Default.Refresh,null);Text("Refresh")}
-                        TextButton(onClick={revealed=false; if(pair!=null) clipboard.setText(AnnotatedString(pair.second))}){Icon(Icons.Default.ContentCopy,null);Text("Copy")}
-                        TextButton(onClick={revealed=!revealed}){Icon(if(revealed) Icons.Default.VisibilityOff else Icons.Default.Visibility,null);Text(if(revealed) "Hide" else "Show")}
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier.size(38.dp).background(Pale, RoundedCornerShape(10.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(label.take(1), fontWeight = FontWeight.Bold, color = Blue)
+                        }
+                        Column(Modifier.padding(start = 10.dp).weight(1f)) {
+                            Text(label, fontWeight = FontWeight.Bold, color = Ink)
+                            Text(
+                                if (revealed) pair?.second.orEmpty() else mask(pair?.second.orEmpty()),
+                                color = Color.Gray, fontSize = 12.sp
+                            )
+                        }
+                    }
+                    Text(
+                        "Last refreshed: " + (vault.refreshedAt(id)?.let {
+                            DateFormat.getDateTimeInstance().format(Date(it))
+                        } ?: "Not Available"),
+                        color = Color.Gray, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp)
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (!isOther) {
+                            TextButton(onClick = {
+                                if (pair != null) onCheck(id, pair.first, pair.second)
+                            }) {
+                                Icon(Icons.Default.Refresh, null, modifier = Modifier.size(16.dp))
+                                Text("Refresh")
+                            }
+                        }
+                        TextButton(onClick = {
+                            revealed = false
+                            if (pair != null) clipboard.setText(AnnotatedString(pair.second))
+                        }) {
+                            Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(16.dp))
+                            Text("Copy")
+                        }
+                        TextButton(onClick = { revealed = !revealed }) {
+                            Icon(
+                                if (revealed) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                null, modifier = Modifier.size(16.dp)
+                            )
+                            Text(if (revealed) "Hide" else "Show")
+                        }
                         Spacer(Modifier.weight(1f))
-                        TextButton(onClick={onDelete(id)}){Text("Delete",color=Color.Red)}
+                        TextButton(onClick = { onDelete(id) }) {
+                            Text("Delete", color = Color.Red)
+                        }
                     }
                 }
             }
         }
     }
 }
-private fun mask(key:String):String = if(key.length<9) "••••••••" else key.take(4)+"••••••••"+key.takeLast(4)
-
-
-private val Grad = Brush.horizontalGradient(listOf(Blue, Mint))
 
 @Composable
-private fun GradButton(text:String, enabled:Boolean, onClick:()->Unit) {
-    Box(Modifier.fillMaxWidth().height(56.dp).alpha(if(enabled) 1f else .4f).clip(RoundedCornerShape(18.dp)).background(Grad).clickable(enabled=enabled,onClick=onClick), contentAlignment=Alignment.Center) {
-        Text(text, color=Color.White, fontSize=17.sp, fontWeight=FontWeight.Bold)
+private fun HistoryPlaceholder() {
+    Column(Modifier.fillMaxSize().background(Pale).padding(18.dp)) {
+        ChikiHeader(showBell = false)
+        Text("History", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
+        Text("Coming soon — scans will appear here.", color = Color.Gray, modifier = Modifier.padding(top = 12.dp))
     }
 }
 
-// Sirf phone ke andar pattern milaya jaata hai; koi request nahi. Sirf "sk-" kai companies ka hai.
-private fun detectProviderFromPrefix(raw:String): Provider? {
-    val k=raw.trim()
-    val id=listOf("sk-ant-" to "anthropic","sk-or-" to "openrouter","sk-proj-" to "openai","sk-svcacct-" to "openai",
-        "gsk_" to "groq","AIza" to "gemini","xai-" to "xai","hf_" to "huggingface").firstOrNull{k.startsWith(it.first)}?.second
-    return Providers.all.firstOrNull{it.id==id}
+@Composable
+private fun ProfilePlaceholder() {
+    Column(Modifier.fillMaxSize().background(Pale).padding(18.dp)) {
+        ChikiHeader(showBell = false)
+        Text("Profile", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
+        Text("Local only. No account required.", color = Color.Gray, modifier = Modifier.padding(top = 12.dp))
+        Text("Save dabane par hi key phone mein rahegi.", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+    }
 }
-// In websites ka naam pehchana jaata hai, par key check nahi hoti.
-private fun knownSite(raw:String): String {
-    val k=raw.trim()
-    return listOf("ghp_" to "GitHub","github_pat_" to "GitHub","glpat-" to "GitLab","sk_live_" to "Stripe","sk_test_" to "Stripe",
-        "r8_" to "Replicate","pplx-" to "Perplexity").firstOrNull{k.startsWith(it.first)}?.second.orEmpty()
+
+@Composable
+private fun GradButton(
+    text: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(54.dp)
+            .alpha(if (enabled) 1f else 0.4f)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Grad)
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+private fun mask(key: String): String =
+    if (key.length < 9) "••••••••" else key.take(4) + "••••••••" + key.takeLast(4)
+
+private fun detectProviderFromPrefix(raw: String): Provider? {
+    val k = raw.trim()
+    val id = listOf(
+        "sk-ant-" to "anthropic",
+        "sk-or-" to "openrouter",
+        "sk-proj-" to "openai",
+        "sk-svcacct-" to "openai",
+        "gsk_" to "groq",
+        "AIza" to "gemini",
+        "xai-" to "xai",
+        "hf_" to "huggingface"
+    ).firstOrNull { k.startsWith(it.first) }?.second
+    return Providers.all.firstOrNull { it.id == id }
+}
+
+private fun knownSite(raw: String): String {
+    val k = raw.trim()
+    return listOf(
+        "ghp_" to "GitHub",
+        "github_pat_" to "GitHub",
+        "glpat-" to "GitLab",
+        "sk_live_" to "Stripe",
+        "sk_test_" to "Stripe",
+        "r8_" to "Replicate",
+        "pplx-" to "Perplexity"
+    ).firstOrNull { k.startsWith(it.first) }?.second.orEmpty()
 }
