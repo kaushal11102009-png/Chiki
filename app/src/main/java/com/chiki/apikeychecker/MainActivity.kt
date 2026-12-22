@@ -24,6 +24,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.res.painterResource
+import androidx.compose.foundation.Image
 import androidx.compose.ui.text.AnnotatedString
 import java.text.DateFormat
 import java.util.Date
@@ -72,7 +74,7 @@ fun ChikiApp(vault: SecureKeyStore) {
             Column(Modifier.fillMaxSize().padding(padding).padding(horizontal=18.dp)) {
                 Row(Modifier.fillMaxWidth().padding(top=18.dp,bottom=14.dp), verticalAlignment=Alignment.CenterVertically) {
                     Box(Modifier.size(48.dp).background(Brush.linearGradient(listOf(Blue,Mint)), RoundedCornerShape(16.dp)), contentAlignment=Alignment.Center) {
-                        Text("🤖", fontSize=27.sp)
+                        Image(painter = painterResource(R.drawable.chiki_robot), contentDescription = "Chiki robot mascot", modifier = Modifier.size(48.dp))
                     }
                     Spacer(Modifier.width(10.dp))
                     Column { Text("Chiki", fontSize=29.sp, fontWeight=FontWeight.ExtraBold, color=Ink); Text("API Key Checker", color=Color.Gray, fontSize=13.sp) }
