@@ -180,7 +180,10 @@ private fun ResultScreen(provider:Provider,result:CheckResult?,onSave:()->Unit,o
         item {
             Card(colors=CardDefaults.cardColors(containerColor=Color.White)) {
                 Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                    listOf("Plan","Balance","Total limit","Used","Remaining","Daily usage","Weekly usage","Monthly usage","Rate limit","Created date","Expiry date","Chat / Image / Audio / Embedding capabilities").forEach { Text("$it: Not Available",color=Ink) }
+                    val known = result?.metadata.orEmpty()
+                    val fields = listOf("Plan","Balance","Total limit","Used","Remaining","Daily usage","Weekly usage","Monthly usage","Rate limit","Created date","Expiry date","Chat / Image / Audio / Embedding capabilities")
+                    fields.forEach { label -> Text("$label: " + (known[label] ?: "Not Available"), color=Ink) }
+                    known.filterKeys { it !in fields }.forEach { (label,value) -> Text("$label: $value",color=Ink) }
                 }
             }
         }
