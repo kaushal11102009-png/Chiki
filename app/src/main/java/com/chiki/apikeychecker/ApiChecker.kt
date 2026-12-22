@@ -7,10 +7,10 @@ import java.net.URL
 data class CheckResult(val valid: Boolean, val status: String, val models: List<String>, val detail: String)
 
 object ApiChecker {
-    fun check(provider: Provider, apiKey: String): CheckResult {
-        // This request goes only to the user-selected provider's documented model-list endpoint.
-        // It is GET-only and does not generate content, consume inference credits, or probe other providers.
-        val connection = (URL(provider.baseUrl).openConnection() as HttpURLConnection).apply {
+    private fun get(provider: Provider, endpoint: String, apiKey: String): Pair<Int,String> {
+        // The request goes only to the explicitly selected provider over HTTPS.
+        // It is a read-only GET to retrieve key metadata or a model catalog; no inference endpoint is called.
+        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 12000
             readTimeout = 12000
@@ -24,21 +24,35 @@ object ApiChecker {
         return try {
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (code in 200..299) {
-                val root = JSONObject(body)
-                val arr = root.optJSONArray("data") ?: root.optJSONArray("models")
-                val models = (0 until (arr?.length() ?: 0)).mapNotNull { i ->
-                    val item = arr?.optJSONObject(i) ?: return@mapNotNull null
-                    item.optString("id").takeIf { it.isNotBlank() && it != "null" }
-                        ?: item.optString("name").takeIf { it.isNotBlank() && it != "null" }
-                }
-                CheckResult(true, "Valid", models, "HTTP $code • GET only")
-            } else {
-                CheckResult(false, if (code == 401 || code == 403) "Invalid or access denied" else "Check failed", emptyList(), "HTTP $code")
+            code to (stream?.bufferedReader()?.use { it.readText() }.orEmpty())
+        } finally { connection.disconnect() }
+    }
+
+    fun check(provider: Provider, apiKey: String): CheckResult {
+        if (!provider.validationSupported || provider.baseUrl.isBlank()) {
+            return CheckResult(false, "Not verifiable safely", emptyList(),
+                "No verified read-only credential-validation endpoint. No request was sent; key was not transmitted.")
+        }
+        return try {
+            val (code, body) = get(provider, provider.baseUrl, apiKey)
+            if (code !in 200..299) {
+                return CheckResult(false, if (code == 401 || code == 403) "Invalid or access denied" else "Check failed",
+                    emptyList(), "HTTP $code • GET only")
             }
+            val root = JSONObject(body)
+            val array = root.optJSONArray("data") ?: root.optJSONArray("models")
+            val models = (0 until (array?.length() ?: 0)).mapNotNull { i ->
+                val item = array?.optJSONObject(i) ?: return@mapNotNull null
+                item.optString("id").takeIf { it.isNotBlank() && it != "null" }
+                    ?: item.optString("name").takeIf { it.isNotBlank() && it != "null" }
+            }
+            val status = if (provider.id == "openrouter") {
+                val data = root.optJSONObject("data")
+                if (data == null) "Response received" else "Key recognized"
+            } else "Valid"
+            CheckResult(true, status, models, "HTTP $code • GET only")
         } catch (e: Exception) {
             CheckResult(false, "Could not verify", emptyList(), e.javaClass.simpleName)
-        } finally { connection.disconnect() }
+        }
     }
 }
