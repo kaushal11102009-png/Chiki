@@ -1,0 +1,207 @@
+package com.chiki.apikeychecker
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.UUID
+
+private val Blue = Color(0xFF2678F5)
+private val Mint = Color(0xFF63DFAE)
+private val Ink = Color(0xFF111A32)
+private val Pale = Color(0xFFF5F9FF)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val vault = SecureKeyStore(this)
+        setContent { ChikiApp(vault) }
+    }
+}
+
+@Composable
+fun ChikiApp(vault: SecureKeyStore) {
+    var tab by remember { mutableStateOf(0) }
+    var page by remember { mutableStateOf("home") }
+    var selected by remember { mutableStateOf(Providers.all.first()) }
+    var chosen by remember { mutableStateOf(false) }
+    var keyText by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<CheckResult?>(null) }
+    var savedId by remember { mutableStateOf<String?>(null) }
+    var showKey by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var refresh by remember { mutableIntStateOf(0) }
+
+    MaterialTheme(colorScheme = lightColorScheme(primary = Blue, secondary = Mint, background = Pale, surface = Color.White)) {
+        Scaffold(containerColor = Pale, bottomBar = {
+            NavigationBar(containerColor = Color.White) {
+                listOf("Home","History","My Keys","Profile").forEachIndexed { i, label ->
+                    NavigationBarItem(selected = tab == i, onClick = { tab = i; page = if(i==2) "keys" else "home" }, icon = {
+                        Icon(when(i){0->Icons.Default.Home;1->Icons.Default.History;2->Icons.Default.Key;else->Icons.Default.Person}, null)
+                    }, label = { Text(label) })
+                }
+            }
+        }) { padding ->
+            Column(Modifier.fillMaxSize().padding(padding).padding(horizontal=18.dp)) {
+                Row(Modifier.fillMaxWidth().padding(top=18.dp,bottom=14.dp), verticalAlignment=Alignment.CenterVertically) {
+                    Box(Modifier.size(48.dp).background(Brush.linearGradient(listOf(Blue,Mint)), RoundedCornerShape(16.dp)), contentAlignment=Alignment.Center) {
+                        Text("🤖", fontSize=27.sp)
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column { Text("Chiki", fontSize=29.sp, fontWeight=FontWeight.ExtraBold, color=Ink); Text("API Key Checker", color=Color.Gray, fontSize=13.sp) }
+                    Spacer(Modifier.weight(1f))
+                    Icon(Icons.Default.NotificationsNone, null, tint=Ink)
+                }
+                when {
+                    page == "enter" -> EnterScreen(selected, { selected=it }, keyText, {keyText=it}, showKey, {showKey=it}, busy,
+                        onCheck = {
+                            busy=true; result=null
+                            scope.launch {
+                                val r = withContext(Dispatchers.IO) { ApiChecker.check(selected,keyText.trim()) }
+                                result=r; busy=false; page="result"
+                            }
+                        }, onBack={page="home"})
+                    page == "result" -> ResultScreen(selected,result, onSave={
+                        val id=UUID.randomUUID().toString()
+                        vault.save(id,selected.id,keyText.trim()); savedId=id; refresh++; page="keys"
+                    }, onBack={page="home"})
+                    page == "keys" || tab == 2 -> KeysScreen(vault,refresh,{refresh++},{ id,p,k ->
+                        selected=Providers.all.firstOrNull{it.id==p} ?: Providers.all.first()
+                        keyText=k; savedId=id; busy=true
+                        scope.launch { val r=withContext(Dispatchers.IO){ApiChecker.check(selected,k)}; result=r; busy=false; page="result";tab=0 }
+                    },{id->vault.delete(id);refresh++})
+                    else -> HomeScreen(onAdd={page="enter"}, onProvider={selected=it;page="enter"})
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeScreen(onAdd:()->Unit,onProvider:(Provider)->Unit) {
+    LazyColumn(verticalArrangement=Arrangement.spacedBy(16.dp), contentPadding=PaddingValues(bottom=24.dp)) {
+        item {
+            Text("Secure  •  Fast  •  Private", color=Blue, fontWeight=FontWeight.SemiBold)
+            Spacer(Modifier.height(10.dp))
+            Text("Check your\nAPI keys in seconds.", fontSize=36.sp, lineHeight=40.sp, fontWeight=FontWeight.ExtraBold, color=Ink)
+            Text("Validate API access using safe, read-only checks.", color=Color.Gray, fontSize=15.sp)
+        }
+        item {
+            Card(shape=RoundedCornerShape(24.dp), colors=CardDefaults.cardColors(containerColor=Color.White)) {
+                Column(Modifier.padding(18.dp)) {
+                    Row(verticalAlignment=Alignment.CenterVertically) { Text("Check an API Key", fontSize=20.sp, fontWeight=FontWeight.Bold); Spacer(Modifier.weight(1f)); Text("GET only", color=Mint, fontWeight=FontWeight.Bold) }
+                    Spacer(Modifier.height(18.dp))
+                    Button(onClick=onAdd, modifier=Modifier.fillMaxWidth().height(56.dp), shape=RoundedCornerShape(15.dp), colors=ButtonDefaults.buttonColors(containerColor=Blue)) {
+                        Icon(Icons.Default.Shield, null); Spacer(Modifier.width(8.dp)); Text("Check My Key", fontSize=17.sp)
+                    }
+                    Text("Your key is encrypted on this device and never sent to Chiki servers.", color=Color.Gray, fontSize=12.sp, modifier=Modifier.padding(top=12.dp))
+                }
+            }
+        }
+        item { Text("Supported Providers", fontWeight=FontWeight.Bold, fontSize=20.sp, color=Ink) }
+        items(Providers.all) { p ->
+            Card(Modifier.fillMaxWidth().clickable { onProvider(p) }, colors=CardDefaults.cardColors(containerColor=Color.White)) {
+                Row(Modifier.padding(16.dp), verticalAlignment=Alignment.CenterVertically) {
+                    Box(Modifier.size(42.dp).background(Pale,RoundedCornerShape(12.dp)),contentAlignment=Alignment.Center){Text(p.label.take(1),fontWeight=FontWeight.Bold,color=Blue,fontSize=22.sp)}
+                    Text(p.label,Modifier.padding(start=12.dp),fontWeight=FontWeight.SemiBold)
+                    Spacer(Modifier.weight(1f)); Icon(Icons.Default.ChevronRight,null,tint=Blue)
+                }
+            }
+        }
+        item { Text("Usage, billing balance, plan and expiry are shown only when the provider exposes them through a safe documented GET endpoint. Otherwise: Not Available.", color=Color.Gray, fontSize=12.sp) }
+    }
+}
+
+@Composable
+private fun EnterScreen(provider:Provider,onProvider:(Provider)->Unit,key:String,onKey:(String)->Unit,show:Boolean,onShow:(Boolean)->Unit,busy:Boolean,onCheck:()->Unit,onBack:()->Unit) {
+    LazyColumn(verticalArrangement=Arrangement.spacedBy(14.dp),contentPadding=PaddingValues(bottom=24.dp)) {
+        item { Text("‹  Back",Modifier.clickable{onBack()},color=Blue); Text("Enter your\nAPI Key",fontSize=34.sp,fontWeight=FontWeight.ExtraBold,color=Ink); Text("Choose the exact provider first. Chiki will never test the key against other companies.",color=Color.Gray) }
+        item {
+            Text("Provider",fontWeight=FontWeight.Bold)
+            var expanded by remember { mutableStateOf(false) }
+            ExposedDropdownMenuBox(expanded=expanded,onExpandedChange={expanded=it}) {
+                OutlinedTextField(value=provider.label,onValueChange={},readOnly=true,modifier=Modifier.fillMaxWidth().menuAnchor(),trailingIcon={ExposedDropdownMenuDefaults.TrailingIcon(expanded)})
+                ExposedDropdownMenu(expanded=expanded,onDismissRequest={expanded=false}) { Providers.all.forEach { p -> DropdownMenuItem(text={Text(p.label)},onClick={onProvider(p);expanded=false}) } }
+            }
+        }
+        item {
+            OutlinedTextField(value=key,onValueChange=onKey,label={Text("Your API Key")},placeholder={Text("Paste key here")},modifier=Modifier.fillMaxWidth(),singleLine=true,visualTransformation=if(show) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password),trailingIcon={IconButton(onClick={onShow(!show)}){Icon(if(show) Icons.Default.VisibilityOff else Icons.Default.Visibility,null)}})
+        }
+        item { Button(onClick=onCheck,enabled=key.isNotBlank()&&!busy,modifier=Modifier.fillMaxWidth().height(56.dp),colors=ButtonDefaults.buttonColors(containerColor=Blue)) { if(busy) CircularProgressIndicator(color=Color.White,modifier=Modifier.size(20.dp)) else Text("Scan API Key  →",fontSize=17.sp) } }
+        item { Text("Safety: one selected provider • HTTPS • GET only • no chat/image/audio/POST calls.",color=Mint,fontSize=13.sp) }
+    }
+}
+
+@Composable
+private fun ResultScreen(provider:Provider,result:CheckResult?,onSave:()->Unit,onBack:()->Unit) {
+    LazyColumn(verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=24.dp)) {
+        item { Text("‹  Back",Modifier.clickable{onBack()},color=Blue); Text("Scan Result",fontSize=30.sp,fontWeight=FontWeight.Bold,color=Ink) }
+        item {
+            Card(colors=CardDefaults.cardColors(containerColor=Color.White)) {
+                Column(Modifier.padding(18.dp)) {
+                    Text(if(result?.valid==true) "✓  API Key is Valid" else "ⓘ  ${result?.status ?: "Not Available"}",fontSize=21.sp,fontWeight=FontWeight.Bold,color=if(result?.valid==true) Mint else Ink)
+                    Text(provider.label+" • "+(result?.detail ?: "Not Available"),color=Color.Gray)
+                }
+            }
+        }
+        item { Text("Available Models",fontWeight=FontWeight.Bold,fontSize=19.sp) }
+        if(result?.models?.isNotEmpty()==true) items(result.models) { Text("•  $it",modifier=Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(10.dp)).padding(12.dp),color=Ink) }
+        else item { Text("Not Available",color=Color.Gray) }
+        item {
+            Card(colors=CardDefaults.cardColors(containerColor=Color.White)) {
+                Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    listOf("Plan","Balance","Total limit","Used","Remaining","Daily usage","Weekly usage","Monthly usage","Rate limit","Created date","Expiry date","Chat / Image / Audio / Embedding capabilities").forEach { Text("$it: Not Available",color=Ink) }
+                }
+            }
+        }
+        item { Button(onClick=onSave,modifier=Modifier.fillMaxWidth(),colors=ButtonDefaults.buttonColors(containerColor=Blue)){Text("Save Encrypted on Device")} }
+    }
+}
+
+@Composable
+private fun KeysScreen(vault:SecureKeyStore,refresh:Int,onRefresh:()->Unit,onCheck:(String,String,String)->Unit,onDelete:(String)->Unit) {
+    val ids=vault.ids().toList()
+    LazyColumn(verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=24.dp)) {
+        item { Text("Saved API Keys",fontSize=27.sp,fontWeight=FontWeight.ExtraBold,color=Ink); Text("${ids.size} keys • encrypted on this device",color=Color.Gray) }
+        if(ids.isEmpty()) item { Text("No saved keys yet.",color=Color.Gray) }
+        items(ids) { id ->
+            val pair=vault.read(id)
+            Card(colors=CardDefaults.cardColors(containerColor=Color.White)) {
+                Column(Modifier.padding(14.dp)) {
+                    Text(Providers.all.firstOrNull{it.id==pair?.first}?.label ?: "Provider",fontWeight=FontWeight.Bold)
+                    Text(mask(pair?.second.orEmpty()),color=Color.Gray)
+                    Row(verticalAlignment=Alignment.CenterVertically) {
+                        TextButton(onClick={if(pair!=null)onCheck(id,pair.first,pair.second)}){Text("Refresh")}
+                        TextButton(onClick={if(pair!=null)onCheck(id,pair.first,pair.second)}){Text("Check")}
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick={onDelete(id)}){Text("Delete",color=Color.Red)}
+                    }
+                }
+            }
+        }
+    }
+}
+private fun mask(key:String):String = if(key.length<9) "••••••••" else key.take(4)+"••••••••"+key.takeLast(4)
