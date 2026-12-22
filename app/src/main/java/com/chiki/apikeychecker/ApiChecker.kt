@@ -82,7 +82,7 @@ object ApiChecker {
                     }
                 }
             }
-            CheckResult(true, status, models, "HTTP $code • GET only", metadata)
+            CheckResult(!disabled, status, models, "HTTP $code • GET only", metadata)
         } catch (e: Exception) {
             CheckResult(false, "Could not verify", emptyList(), e.javaClass.simpleName)
         }
