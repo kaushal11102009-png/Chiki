@@ -26,16 +26,22 @@ class SecureKeyStore(context: Context) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
         val payload = "$provider\n$secret".toByteArray(Charsets.UTF_8)
         val packed = cipher.iv + cipher.doFinal(payload)
-        prefs.edit().putString(id, Base64.encodeToString(packed, Base64.NO_WRAP)).apply()
+        prefs.edit().putString(id, Base64.encodeToString(packed, Base64.NO_WRAP))
+            .putLong("$id.refreshed", System.currentTimeMillis()).apply()
     }
     fun read(id: String): Pair<String,String>? = runCatching {
-        val packed = Base64.decode(prefs.getString(id, null), Base64.NO_WRAP)
+        val encoded = prefs.getString(id, null) ?: return null
+        val packed = Base64.decode(encoded, Base64.NO_WRAP)
+        require(packed.size > 12)
         val iv = packed.copyOfRange(0,12)
         val data = packed.copyOfRange(12, packed.size)
         val plain = Cipher.getInstance("AES/GCM/NoPadding").run { init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,iv)); doFinal(data) }
         val parts = String(plain,Charsets.UTF_8).split("\n", limit=2)
+        require(parts.size == 2)
         parts[0] to parts[1]
     }.getOrNull()
-    fun ids(): Set<String> = prefs.all.keys
-    fun delete(id: String) { prefs.edit().remove(id).apply() }
+    fun ids(): Set<String> = prefs.all.keys.filter { !it.endsWith(".refreshed") }.toSet()
+    fun markRefreshed(id: String) { prefs.edit().putLong("$id.refreshed", System.currentTimeMillis()).apply() }
+    fun refreshedAt(id: String): Long? = prefs.getLong("$id.refreshed", 0L).takeIf { it > 0L }
+    fun delete(id: String) { prefs.edit().remove(id).remove("$id.refreshed").apply() }
 }
