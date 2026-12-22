@@ -100,7 +100,6 @@ fun ChikiApp(vault: SecureKeyStore) {
                         vault.save(id,selected!!.id,keyText.trim()); savedId=id; refresh++; page="keys"
                     }, onBack={page="home"})
                     page == "keys" -> KeysScreen(vault,refresh,{refresh++},{ id,p,k ->
-                        // Saved key sirf apni company ko jaati hai; "other" keys kahin nahi jaati.
                         val target=Providers.all.firstOrNull{it.id==p}
                         if(target!=null && !busy) { selected=target; keyText=k; savedId=id; busy=true
                             scope.launch { result=withContext(Dispatchers.IO){ApiChecker.check(target,k)}; vault.markRefreshed(id); busy=false; page="result" } }
@@ -261,10 +260,6 @@ private fun KeysScreen(vault:SecureKeyStore,refresh:Int,onRefresh:()->Unit,onChe
 }
 private fun mask(key:String):String = if(key.length<9) "••••••••" else key.take(4)+"••••••••"+key.takeLast(4)
 
-/**
- * Detect only prefixes that are distinctive enough to identify one provider.
- * Generic "sk-" prefixes are deliberately excluded because multiple providers use them.
- */
 private fun detectProviderFromPrefix(raw: String): Provider? {
     val key = raw.trim()
     val id = when {
@@ -280,7 +275,6 @@ private fun detectProviderFromPrefix(raw: String): Provider? {
     return Providers.all.firstOrNull { it.id == id }
 }
 
-// Extra helper kept for possible future UI of "other" keys
 private fun guessOtherSite(key: String): String {
     val k = key.trim()
     return listOf("sk-" to "OpenAI-style", "r8_" to "Replicate","pplx-" to "Perplexity").firstOrNull{k.startsWith(it.first)}?.second.orEmpty()
