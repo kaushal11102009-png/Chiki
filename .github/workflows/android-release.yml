@@ -26,6 +26,16 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+      - name: Publish installable preview APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v0.1.0-preview"
+          gh release create "$TAG" app/build/outputs/apk/debug/app-debug.apk \
+            --title "Chiki Preview" \
+            --notes "Installable preview build for testing. This APK is debug-signed, not a production-signed release. Built from commit $GITHUB_SHA." \
+            || gh release upload "$TAG" app/build/outputs/apk/debug/app-debug.apk --clobber
+
       - name: Check whether release signing is configured
         id: signing
         env:
