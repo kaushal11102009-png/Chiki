@@ -60,6 +60,7 @@ object ApiChecker {
                 item.optString("id").takeIf { it.isNotBlank() && it != "null" }
                     ?: item.optString("name").takeIf { it.isNotBlank() && it != "null" }
             }
+            val disabled = provider.id == "openrouter" && root.optJSONObject("data")?.optBoolean("disabled", false) == true
             val status = if (provider.id == "openrouter") {
                 val data = root.optJSONObject("data")
                 if (data == null) "Response received" else if (data.optBoolean("disabled", false)) "Key disabled" else "Key recognized"
