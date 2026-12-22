@@ -18,6 +18,7 @@ object ApiChecker {
         // It is a read-only GET to retrieve key metadata or a model catalog; no inference endpoint is called.
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
+            instanceFollowRedirects = false // key kisi doosre address par na jaaye
             connectTimeout = 12000
             readTimeout = 12000
             setRequestProperty("Accept", "application/json")
