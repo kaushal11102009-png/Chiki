@@ -23,6 +23,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import java.text.DateFormat
+import java.util.Date
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -91,7 +95,7 @@ fun ChikiApp(vault: SecureKeyStore) {
                     page == "keys" || tab == 2 -> KeysScreen(vault,refresh,{refresh++},{ id,p,k ->
                         selected=Providers.all.firstOrNull{it.id==p} ?: Providers.all.first()
                         keyText=k; savedId=id; busy=true
-                        scope.launch { val r=withContext(Dispatchers.IO){ApiChecker.check(selected,k)}; result=r; busy=false; page="result";tab=0 }
+                        scope.launch { val r=withContext(Dispatchers.IO){ApiChecker.check(selected,k)}; result=r; vault.markRefreshed(id); refresh++; busy=false; page="result";tab=0 }
                     },{id->vault.delete(id);refresh++})
                     else -> HomeScreen(onAdd={page="enter"}, onProvider={selected=it;page="enter"})
                 }
@@ -135,6 +139,7 @@ private fun HomeScreen(onAdd:()->Unit,onProvider:(Provider)->Unit) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun EnterScreen(provider:Provider,onProvider:(Provider)->Unit,key:String,onKey:(String)->Unit,show:Boolean,onShow:(Boolean)->Unit,busy:Boolean,onCheck:()->Unit,onBack:()->Unit) {
     LazyColumn(verticalArrangement=Arrangement.spacedBy(14.dp),contentPadding=PaddingValues(bottom=24.dp)) {
@@ -184,18 +189,26 @@ private fun ResultScreen(provider:Provider,result:CheckResult?,onSave:()->Unit,o
 @Composable
 private fun KeysScreen(vault:SecureKeyStore,refresh:Int,onRefresh:()->Unit,onCheck:(String,String,String)->Unit,onDelete:(String)->Unit) {
     val ids=vault.ids().toList()
+    val clipboard=LocalClipboardManager.current
     LazyColumn(verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=24.dp)) {
-        item { Text("Saved API Keys",fontSize=27.sp,fontWeight=FontWeight.ExtraBold,color=Ink); Text("${ids.size} keys • encrypted on this device",color=Color.Gray) }
+        item {
+            Text("Saved API Keys",fontSize=27.sp,fontWeight=FontWeight.ExtraBold,color=Ink)
+            Text("${ids.size} keys • encrypted on this device",color=Color.Gray)
+        }
         if(ids.isEmpty()) item { Text("No saved keys yet.",color=Color.Gray) }
         items(ids) { id ->
             val pair=vault.read(id)
+            var revealed by remember(id) { mutableStateOf(false) }
             Card(colors=CardDefaults.cardColors(containerColor=Color.White)) {
                 Column(Modifier.padding(14.dp)) {
                     Text(Providers.all.firstOrNull{it.id==pair?.first}?.label ?: "Provider",fontWeight=FontWeight.Bold)
-                    Text(mask(pair?.second.orEmpty()),color=Color.Gray)
+                    Text(if(revealed) pair?.second.orEmpty() else mask(pair?.second.orEmpty()),color=Color.Gray)
+                    Text("Last refreshed: " + (vault.refreshedAt(id)?.let { DateFormat.getDateTimeInstance().format(Date(it)) } ?: "Not Available"),
+                        color=Color.Gray,fontSize=11.sp)
                     Row(verticalAlignment=Alignment.CenterVertically) {
-                        TextButton(onClick={if(pair!=null)onCheck(id,pair.first,pair.second)}){Text("Refresh")}
-                        TextButton(onClick={if(pair!=null)onCheck(id,pair.first,pair.second)}){Text("Check")}
+                        TextButton(onClick={if(pair!=null)onCheck(id,pair.first,pair.second)}){Icon(Icons.Default.Refresh,null);Text("Refresh")}
+                        TextButton(onClick={revealed=false; if(pair!=null) clipboard.setText(AnnotatedString(pair.second))}){Icon(Icons.Default.ContentCopy,null);Text("Copy")}
+                        TextButton(onClick={revealed=!revealed}){Icon(if(revealed) Icons.Default.VisibilityOff else Icons.Default.Visibility,null);Text(if(revealed) "Hide" else "Show")}
                         Spacer(Modifier.weight(1f))
                         TextButton(onClick={onDelete(id)}){Text("Delete",color=Color.Red)}
                     }
